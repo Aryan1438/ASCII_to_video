@@ -29,6 +29,18 @@ def calculate_rows(
     return max(1, round(columns * source_height / source_width * cell_width / cell_height))
 
 
+def calculate_output_dimensions(
+    source_width: int, source_height: int, maximum_dimension: int
+) -> tuple[int, int]:
+    """Scale to a high-resolution canvas while preserving aspect ratio."""
+    if min(source_width, source_height, maximum_dimension) <= 0:
+        raise ValueError("video and output dimensions must be positive")
+    scale = maximum_dimension / max(source_width, source_height)
+    width = max(2, round(source_width * scale / 2) * 2)
+    height = max(2, round(source_height * scale / 2) * 2)
+    return width, height
+
+
 def rotate_frame(frame, rotation: str):
     """Rotate a color frame without interpolating or degrading its pixels."""
     if rotation == "left":
@@ -48,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("video", help="path to a video file")
     parser.add_argument(
-        "--columns", type=int, default=140, help="ASCII characters across the frame (default: 140)"
+        "--columns", type=int, default=200, help="ASCII characters across the frame (default: 200)"
     )
     parser.add_argument(
         "--rotation",
@@ -65,12 +77,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--font-size",
         type=int,
-        default=14,
-        help="rendered character size in pixels (default: 14)",
+        default=16,
+        help="rendered character size in pixels (default: 16)",
     )
     parser.add_argument(
         "--output",
         help="optional MP4 path for saving the rendered ASCII video",
+    )
+    parser.add_argument(
+        "--output-quality",
+        choices=("720p", "1080p", "1440p", "4k"),
+        default="1080p",
+        help="maximum output video dimension when saving (default: 1080p)",
+    )
+    parser.add_argument(
+        "--windowed",
+        action="store_true",
+        help="show a regular window instead of starting in fullscreen",
     )
     parser.add_argument(
         "--chars",
@@ -128,10 +151,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         cell_height = max(1, font.get_linesize())
         height, width = frame.shape[:2]
         rows = calculate_rows(width, height, args.columns, cell_width, cell_height)
-
-        screen = pygame.display.set_mode(
-            (args.columns * cell_width, rows * cell_height)
-        )
+        render_size = (args.columns * cell_width, rows * cell_height)
+        render_surface = pygame.Surface(render_size)
+        if args.windowed:
+            screen = pygame.display.set_mode(render_size)
+        else:
+            screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         pygame.display.set_caption("ASCII Video")
         clock = pygame.time.Clock()
 
@@ -140,11 +165,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             fps = 30
         fps = min(fps, 60)
         if args.output:
+            quality_dimensions = {
+                "720p": 1280,
+                "1080p": 1920,
+                "1440p": 2560,
+                "4k": 3840,
+            }
+            output_size = calculate_output_dimensions(
+                width, height, quality_dimensions[args.output_quality]
+            )
             writer = cv2.VideoWriter(
                 args.output,
                 cv2.VideoWriter_fourcc(*"mp4v"),
                 fps,
-                screen.get_size(),
+                output_size,
             )
             if not writer.isOpened():
                 print(f"Cannot create output video: {args.output}", file=sys.stderr)
@@ -177,7 +211,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                     small = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
                 rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
-                screen.fill((0, 0, 0))
+                render_surface.fill((0, 0, 0))
 
                 for y in range(rows):
                     for x in range(args.columns):
@@ -191,15 +225,44 @@ def main(argv: Sequence[str] | None = None) -> int:
                             if args.monochrome
                             else tuple(int(channel) for channel in rgb[y, x])
                         )
-                        screen.blit(
+                        render_surface.blit(
                             font.render(character, True, color),
                             (x * cell_width, y * cell_height),
                         )
 
+                if args.windowed:
+                    screen.blit(render_surface, (0, 0))
+                else:
+                    screen.fill((0, 0, 0))
+                    screen_width, screen_height = screen.get_size()
+                    scale = min(
+                        screen_width / render_size[0],
+                        screen_height / render_size[1],
+                    )
+                    display_size = (
+                        max(1, round(render_size[0] * scale)),
+                        max(1, round(render_size[1] * scale)),
+                    )
+                    display_surface = pygame.transform.smoothscale(
+                        render_surface, display_size
+                    )
+                    screen.blit(
+                        display_surface,
+                        (
+                            (screen_width - display_size[0]) // 2,
+                            (screen_height - display_size[1]) // 2,
+                        ),
+                    )
                 pygame.display.flip()
                 if writer is not None:
-                    rgb_frame = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
-                    writer.write(cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2BGR))
+                    rgb_frame = pygame.surfarray.array3d(render_surface).transpose(
+                        1, 0, 2
+                    )
+                    bgr_frame = cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2BGR)
+                    high_quality_frame = cv2.resize(
+                        bgr_frame, output_size, interpolation=cv2.INTER_CUBIC
+                    )
+                    writer.write(high_quality_frame)
                 ok, frame = capture.read()
                 if ok:
                     frame = rotate_frame(frame, args.rotation)

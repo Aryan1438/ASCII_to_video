@@ -2,7 +2,12 @@ import unittest
 
 import numpy as np
 
-from ascii_to_video import brightness_to_character, calculate_rows, rotate_frame
+from ascii_to_video import (
+    brightness_to_character,
+    calculate_output_dimensions,
+    calculate_rows,
+    rotate_frame,
+)
 
 
 class BrightnessMappingTests(unittest.TestCase):
@@ -27,6 +32,14 @@ class FrameDimensionsTests(unittest.TestCase):
     def test_rejects_non_positive_dimensions(self):
         with self.assertRaises(ValueError):
             calculate_rows(640, 0, 80, 8, 16)
+
+    def test_scales_output_to_full_hd_and_preserves_aspect_ratio(self):
+        self.assertEqual(calculate_output_dimensions(854, 480, 1920), (1920, 1080))
+        self.assertEqual(calculate_output_dimensions(480, 854, 1920), (1080, 1920))
+
+    def test_rejects_invalid_output_dimensions(self):
+        with self.assertRaises(ValueError):
+            calculate_output_dimensions(0, 854, 1920)
 
 
 class FrameRotationTests(unittest.TestCase):
