@@ -1,6 +1,8 @@
 import unittest
 
-from ascii_to_video import brightness_to_character, calculate_rows
+import numpy as np
+
+from ascii_to_video import brightness_to_character, calculate_rows, rotate_frame
 
 
 class BrightnessMappingTests(unittest.TestCase):
@@ -25,6 +27,17 @@ class FrameDimensionsTests(unittest.TestCase):
     def test_rejects_non_positive_dimensions(self):
         with self.assertRaises(ValueError):
             calculate_rows(640, 0, 80, 8, 16)
+
+
+class FrameRotationTests(unittest.TestCase):
+    def test_rotates_frame_90_degrees_left(self):
+        frame = np.array([[1, 2, 3], [4, 5, 6]])[:, :, None]
+        rotated = rotate_frame(frame, "left")
+        self.assertEqual(rotated[:, :, 0].tolist(), [[3, 6], [2, 5], [1, 4]])
+
+    def test_can_keep_original_orientation(self):
+        frame = np.zeros((2, 3, 3), dtype=np.uint8)
+        self.assertIs(rotate_frame(frame, "none"), frame)
 
 
 if __name__ == "__main__":

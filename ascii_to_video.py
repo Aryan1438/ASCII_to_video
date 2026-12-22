@@ -29,13 +29,48 @@ def calculate_rows(
     return max(1, round(columns * source_height / source_width * cell_width / cell_height))
 
 
+def rotate_frame(frame, rotation: str):
+    """Rotate a color frame without interpolating or degrading its pixels."""
+    if rotation == "left":
+        return frame[:, ::-1].transpose(1, 0, 2)
+    if rotation == "right":
+        return frame[::-1, :, :].transpose(1, 0, 2)
+    if rotation == "half":
+        return frame[::-1, ::-1, :]
+    if rotation == "none":
+        return frame
+    raise ValueError(f"unsupported rotation: {rotation}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Play a video as ASCII art in a window. Press Space to pause and Esc to exit."
     )
     parser.add_argument("video", help="path to a video file")
     parser.add_argument(
-        "--columns", type=int, default=100, help="ASCII characters across the frame (default: 100)"
+        "--columns", type=int, default=140, help="ASCII characters across the frame (default: 140)"
+    )
+    parser.add_argument(
+        "--rotation",
+        choices=("left", "right", "half", "none"),
+        default="left",
+        help="rotate the video counterclockwise, clockwise, 180 degrees, or not at all (default: left)",
+    )
+    parser.add_argument(
+        "--saturation",
+        type=float,
+        default=1.5,
+        help="color saturation multiplier (default: 1.5; 1.0 keeps original color)",
+    )
+    parser.add_argument(
+        "--font-size",
+        type=int,
+        default=14,
+        help="rendered character size in pixels (default: 14)",
+    )
+    parser.add_argument(
+        "--output",
+        help="optional MP4 path for saving the rendered ASCII video",
     )
     parser.add_argument(
         "--chars",
@@ -56,7 +91,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--columns must be a positive integer")
     if len(args.chars) < 2:
         parser.error("--chars must contain at least two characters")
+    if not 0 <= args.saturation <= 3:
+        parser.error("--saturation must be between 0 and 3")
+    if args.font_size < 1:
+        parser.error("--font-size must be a positive integer")
 
+    writer = None
     try:
         import cv2
         import pygame
@@ -81,8 +121,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"No readable video frames: {args.video}", file=sys.stderr)
             return 1
 
+        frame = rotate_frame(frame, args.rotation)
         pygame.init()
-        font = pygame.font.SysFont("Consolas", 12, bold=True)
+        font = pygame.font.SysFont("Consolas", args.font_size, bold=True)
         cell_width = max(1, font.size("M")[0])
         cell_height = max(1, font.get_linesize())
         height, width = frame.shape[:2]
@@ -98,6 +139,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if fps <= 0:
             fps = 30
         fps = min(fps, 60)
+        if args.output:
+            writer = cv2.VideoWriter(
+                args.output,
+                cv2.VideoWriter_fourcc(*"mp4v"),
+                fps,
+                screen.get_size(),
+            )
+            if not writer.isOpened():
+                print(f"Cannot create output video: {args.output}", file=sys.stderr)
+                return 1
 
         running = True
         paused = False
@@ -119,6 +170,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     frame, (args.columns, rows), interpolation=cv2.INTER_AREA
                 )
                 gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                if args.saturation != 1.0:
+                    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+                    hsv[:, :, 1] = cv2.convertScaleAbs(
+                        hsv[:, :, 1], alpha=args.saturation
+                    )
+                    small = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
                 rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
                 screen.fill((0, 0, 0))
 
@@ -140,7 +197,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
 
                 pygame.display.flip()
+                if writer is not None:
+                    rgb_frame = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
+                    writer.write(cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2BGR))
                 ok, frame = capture.read()
+                if ok:
+                    frame = rotate_frame(frame, args.rotation)
                 if not ok:
                     if not args.loop:
                         break
@@ -149,11 +211,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if not ok:
                         print(f"Cannot restart video: {args.video}", file=sys.stderr)
                         return 1
+                    frame = rotate_frame(frame, args.rotation)
 
             clock.tick(fps if not paused else 30)
 
         return 0
     finally:
+        if writer is not None:
+            writer.release()
         capture.release()
         pygame.quit()
 
