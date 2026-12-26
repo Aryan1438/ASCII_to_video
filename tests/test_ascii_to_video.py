@@ -5,7 +5,9 @@ import numpy as np
 from ascii_to_video import (
     brightness_to_character,
     calculate_output_dimensions,
+    calculate_playback_progress,
     calculate_rows,
+    format_time,
     rotate_frame,
 )
 
@@ -51,6 +53,17 @@ class FrameRotationTests(unittest.TestCase):
     def test_can_keep_original_orientation(self):
         frame = np.zeros((2, 3, 3), dtype=np.uint8)
         self.assertIs(rotate_frame(frame, "none"), frame)
+
+
+class PlaybackHudTests(unittest.TestCase):
+    def test_formats_elapsed_time(self):
+        self.assertEqual(format_time(65), "01:05")
+        self.assertEqual(format_time(3661), "1:01:01")
+
+    def test_bounds_playback_progress(self):
+        self.assertEqual(calculate_playback_progress(25, 100), 0.25)
+        self.assertEqual(calculate_playback_progress(150, 100), 1.0)
+        self.assertEqual(calculate_playback_progress(-2, 100), 0.0)
 
 
 if __name__ == "__main__":

@@ -32,7 +32,9 @@ Options:
 - `--chars " .:-=+*#%@"` changes the brightness-to-character ramp, darkest first.
 
 Press **Space** to pause or resume and **Esc** to exit. The fullscreen preview
-fits the display while preserving the video's aspect ratio. Supported video formats
+fits the display while preserving the video's aspect ratio. A refined glass-style
+HUD displays the title, playback status, elapsed time, export state, and progress.
+Supported video formats
 depend on the OpenCV build and installed codecs.
 
 ## Tests

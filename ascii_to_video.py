@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 
 
 DEFAULT_CHARS = " .:-=+*#%@"
+pygame = None
 
 
 def brightness_to_character(brightness: int, characters: str = DEFAULT_CHARS) -> str:
@@ -39,6 +41,23 @@ def calculate_output_dimensions(
     width = max(2, round(source_width * scale / 2) * 2)
     height = max(2, round(source_height * scale / 2) * 2)
     return width, height
+
+
+def format_time(seconds: float) -> str:
+    """Format a playback position as compact, monospace-friendly time."""
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
+
+
+def calculate_playback_progress(current_frame: int, total_frames: int) -> float:
+    """Return a bounded playback progress ratio."""
+    if total_frames <= 0:
+        return 0.0
+    return min(1.0, max(0.0, current_frame / total_frames))
 
 
 def rotate_frame(frame, rotation: str):
@@ -107,7 +126,122 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def draw_rounded_panel(
+    surface,
+    rect: tuple[int, int, int, int],
+    fill: tuple[int, int, int, int],
+    border: tuple[int, int, int, int],
+) -> None:
+    panel = pygame.Surface((rect[2], rect[3]), pygame.SRCALPHA)
+    pygame.draw.rect(panel, fill, panel.get_rect(), border_radius=12)
+    pygame.draw.rect(panel, border, panel.get_rect(), width=1, border_radius=12)
+    surface.blit(panel, (rect[0], rect[1]))
+
+
+def draw_playback_hud(
+    screen,
+    title: str,
+    paused: bool,
+    progress: float,
+    elapsed: str,
+    duration: str,
+    exporting: bool,
+):
+    screen_width, screen_height = screen.get_size()
+    hud_scale = max(12, min(16, round(screen_height / 60)))
+    title_font = pygame.font.SysFont("Consolas", hud_scale, bold=True)
+    detail_font = pygame.font.SysFont("Consolas", max(11, hud_scale - 3), bold=False)
+
+    side = max(18, round(screen_width * 0.025))
+    top = max(14, round(screen_height * 0.022))
+    title_text = title_font.render(title, True, (245, 248, 252))
+    title_width = title_text.get_width() + 34
+    draw_rounded_panel(
+        screen,
+        (side, top, title_width, 36),
+        (8, 12, 18, 210),
+        (255, 255, 255, 18),
+    )
+    pygame.draw.circle(screen, (79, 209, 166), (side + 16, top + 18), 4)
+    screen.blit(title_text, (side + 27, top + (36 - title_text.get_height()) // 2))
+
+    status = "EXPORTING" if exporting else ("PAUSED" if paused else "PLAYING")
+    status_color = (
+        (250, 190, 92) if exporting else ((155, 170, 196) if paused else (79, 209, 166))
+    )
+    status_text = detail_font.render(status, True, status_color)
+    status_width = status_text.get_width() + 28
+    draw_rounded_panel(
+        screen,
+        (screen_width - side - status_width, top, status_width, 36),
+        (8, 12, 18, 210),
+        (255, 255, 255, 18),
+    )
+    pygame.draw.circle(
+        screen,
+        status_color,
+        (screen_width - side - status_width + 14, top + 18),
+        4,
+    )
+    screen.blit(
+        status_text,
+        (
+            screen_width - side - status_width + 24,
+            top + (36 - status_text.get_height()) // 2,
+        ),
+    )
+
+    bottom = max(16, round(screen_height * 0.025))
+    bar_width = max(200, screen_width - 2 * side)
+    bar_height = 58
+    bar_y = screen_height - bottom - bar_height
+    draw_rounded_panel(
+        screen,
+        (side, bar_y, bar_width, bar_height),
+        (8, 12, 18, 205),
+        (255, 255, 255, 18),
+    )
+
+    time_text = detail_font.render(f"{elapsed}  /  {duration}", True, (190, 198, 214))
+    screen.blit(time_text, (side + 18, bar_y + 10))
+
+    controls_text = detail_font.render("SPACE  Pause     ESC  Exit", True, (115, 126, 145))
+    screen.blit(
+        controls_text,
+        (side + bar_width - controls_text.get_width() - 18, bar_y + 10),
+    )
+
+    track_x = side + 18
+    track_y = bar_y + 42
+    track_width = bar_width - 36
+    pygame.draw.rect(screen, (44, 51, 64), (track_x, track_y, track_width, 3), border_radius=2)
+    filled_width = max(3, round(track_width * progress))
+    pygame.draw.rect(
+        screen,
+        (79, 209, 166),
+        (track_x, track_y, filled_width, 3),
+        border_radius=2,
+    )
+    pygame.draw.circle(screen, (230, 248, 240), (track_x + filled_width, track_y + 1), 5)
+
+    if paused:
+        overlay = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
+        overlay.fill((3, 6, 12, 58))
+        screen.blit(overlay, (0, 0))
+        pause_font = pygame.font.SysFont("Consolas", max(22, min(38, round(screen_height / 22))), bold=True)
+        label = pause_font.render("PAUSED", True, (235, 240, 247))
+        label_rect = label.get_rect(center=(screen_width // 2, screen_height // 2))
+        draw_rounded_panel(
+            screen,
+            (label_rect.x - 22, label_rect.y - 14, label_rect.width + 44, label_rect.height + 28),
+            (8, 12, 18, 220),
+            (255, 255, 255, 24),
+        )
+        screen.blit(label, label_rect)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    global pygame
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.columns < 1:
@@ -157,13 +291,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             screen = pygame.display.set_mode(render_size)
         else:
             screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-        pygame.display.set_caption("ASCII Video")
+        video_title = os.path.splitext(os.path.basename(args.video))[0].replace("_", " ").strip()
+        pygame.display.set_caption(f"ASCII Video - {video_title or 'Playback'}")
         clock = pygame.time.Clock()
 
         fps = capture.get(cv2.CAP_PROP_FPS)
         if fps <= 0:
             fps = 30
         fps = min(fps, 60)
+        total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        if total_frames <= 0:
+            total_frames = 1
+        duration = total_frames / fps
+        frame_number = 1
         if args.output:
             quality_dimensions = {
                 "720p": 1280,
@@ -229,31 +369,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                             font.render(character, True, color),
                             (x * cell_width, y * cell_height),
                         )
-
-                if args.windowed:
-                    screen.blit(render_surface, (0, 0))
-                else:
-                    screen.fill((0, 0, 0))
-                    screen_width, screen_height = screen.get_size()
-                    scale = min(
-                        screen_width / render_size[0],
-                        screen_height / render_size[1],
-                    )
-                    display_size = (
-                        max(1, round(render_size[0] * scale)),
-                        max(1, round(render_size[1] * scale)),
-                    )
-                    display_surface = pygame.transform.smoothscale(
-                        render_surface, display_size
-                    )
-                    screen.blit(
-                        display_surface,
-                        (
-                            (screen_width - display_size[0]) // 2,
-                            (screen_height - display_size[1]) // 2,
-                        ),
-                    )
-                pygame.display.flip()
                 if writer is not None:
                     rgb_frame = pygame.surfarray.array3d(render_surface).transpose(
                         1, 0, 2
@@ -266,6 +381,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ok, frame = capture.read()
                 if ok:
                     frame = rotate_frame(frame, args.rotation)
+                    frame_number = min(total_frames, frame_number + 1)
                 if not ok:
                     if not args.loop:
                         break
@@ -275,6 +391,43 @@ def main(argv: Sequence[str] | None = None) -> int:
                         print(f"Cannot restart video: {args.video}", file=sys.stderr)
                         return 1
                     frame = rotate_frame(frame, args.rotation)
+                    frame_number = 1
+
+            if args.windowed:
+                screen.blit(render_surface, (0, 0))
+            else:
+                screen.fill((3, 6, 12))
+                screen_width, screen_height = screen.get_size()
+                scale = min(
+                    screen_width / render_size[0],
+                    screen_height / render_size[1],
+                )
+                display_size = (
+                    max(1, round(render_size[0] * scale)),
+                    max(1, round(render_size[1] * scale)),
+                )
+                display_surface = pygame.transform.smoothscale(
+                    render_surface, display_size
+                )
+                screen.blit(
+                    display_surface,
+                    (
+                        (screen_width - display_size[0]) // 2,
+                        (screen_height - display_size[1]) // 2,
+                    ),
+                )
+
+            progress = calculate_playback_progress(frame_number, total_frames)
+            draw_playback_hud(
+                screen,
+                video_title or "ASCII Video",
+                paused,
+                progress,
+                format_time(frame_number / fps),
+                format_time(duration),
+                writer is not None,
+            )
+            pygame.display.flip()
 
             clock.tick(fps if not paused else 30)
 
